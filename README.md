@@ -1,5 +1,11 @@
 # home-assistant-blueprints
 
+## Bathroom fan: manual timer and humidity
+
+[`bathroom_fan_humidity_manual.yaml`](bathroom_fan_humidity_manual.yaml) runs the fan while either a restored manual timer or a separate humidity demand latch is active. Defaults: 10 minutes, ON above 60%, OFF below 58%. Includes startup, state-change and 60-second reconciliation.
+
+See [installation, review findings, Shelly limitations and acceptance checks](docs/bathroom_fan.md), [helper configuration](examples/bathroom_fan_helpers.yaml), and [example automation](examples/bathroom_fan_automation.yaml). Exact entity IDs and Shelly model require verification before installation. No live configuration has been changed.
+
 ## SONOFF TRVZB external temperature sync for ZHA
 
 Use one automation per SONOFF TRVZB Gen 1 radiator valve. The blueprint copies a compatible Celsius room sensor, such as the SNZB-02D, into the valve's ZHA **External temperature sensor value** number. It sends an update on temperature changes, when the entities become ready, at Home Assistant startup if ready, and every 60 minutes by default even if the reading stays the same.

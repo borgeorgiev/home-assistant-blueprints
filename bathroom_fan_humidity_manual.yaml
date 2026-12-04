@@ -1,0 +1,202 @@
+blueprint:
+  name: Bathroom Fan - Manual Timer and Humidity (v1.1)
+  description: >-
+    Runs an extractor fan while the manual timer is active OR humidity demand
+    is latched. Above the ON threshold enables humidity demand; below the OFF
+    threshold clears it. A manual button press restarts the timer, even if the
+    fan is already running. Use a dedicated restored Timer helper and a
+    dedicated Toggle helper. Preserve the existing Shelly input configuration
+    and direct physical control. Replace the old Home Assistant timed shutdown.
+    Configure manual triggers for verified physical input events only; do not use
+    the fan relay state or the reserved trigger ID 'reconcile' as a manual
+    trigger. Physical events must also fire while the relay is ON. If the existing
+    input toggles the relay OFF on a repeated press, this blueprint can restore
+    ON but cannot prevent that physical interruption. If humidity becomes unavailable,
+    the last humidity demand is retained until a valid reading returns.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    fan_entity:
+      name: Fan relay
+      description: The switch or fan entity that powers the extractor.
+      selector:
+        entity:
+          filter:
+            - domain: switch
+            - domain: fan
+    humidity_sensor:
+      name: Humidity sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: humidity
+    manual_triggers:
+      name: Manual start trigger(s)
+      description: >-
+        Select the Shelly device trigger for a single button press. Optional
+        additional triggers can be used, for example a dashboard input button.
+        Verify that the input event fires even when the relay is already ON
+        and is not emitted by automation-driven output changes.
+        Do not select the fan relay state or use the ID 'reconcile'.
+      selector:
+        trigger:
+    manual_timer:
+      name: Manual run timer
+      description: Dedicated Timer helper; enable Restore state and time on restart.
+      selector:
+        entity:
+          filter:
+            - domain: timer
+    humidity_latch:
+      name: Humidity demand memory
+      description: Dedicated Toggle (input_boolean) helper; leave its restore behavior enabled.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    manual_minutes:
+      name: Manual run duration
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    humidity_on:
+      name: Humidity ON threshold
+      description: Humidity must be strictly above this value.
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 0.5
+          unit_of_measurement: '%'
+          mode: box
+    humidity_off:
+      name: Humidity OFF threshold
+      description: Humidity must be strictly below this value. Must be lower than ON.
+      default: 58
+      selector:
+        number:
+          min: 0
+          max: 99
+          step: 0.5
+          unit_of_measurement: '%'
+          mode: box
+
+mode: queued
+max: 30
+
+triggers:
+  - triggers: !input manual_triggers
+  - trigger: state
+    entity_id: !input humidity_sensor
+    to: null
+    id: reconcile
+  - trigger: state
+    entity_id: !input manual_timer
+    to: null
+    id: reconcile
+  - trigger: state
+    entity_id: !input humidity_latch
+    to: null
+    id: reconcile
+  - trigger: state
+    entity_id: !input fan_entity
+    to: null
+    id: reconcile
+  - trigger: homeassistant
+    event: start
+    id: reconcile
+  - trigger: time_pattern
+    minutes: '/1'
+    id: reconcile
+
+actions:
+  - variables:
+      relay: !input fan_entity
+      humidity_entity: !input humidity_sensor
+      timer_entity: !input manual_timer
+      latch: !input humidity_latch
+      on_threshold: !input humidity_on
+      off_threshold: !input humidity_off
+      minutes_manual: !input manual_minutes
+  - if:
+      - condition: template
+        value_template: '{{ off_threshold | float >= on_threshold | float }}'
+    then:
+      - stop: Humidity OFF threshold must be lower than ON threshold.
+        error: true
+
+  # A user-selected trigger starts or restarts the independent manual timer.
+  # Running actions from the automation UI only reconciles current state.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ trigger is defined and trigger is not none and
+             trigger.id is defined and trigger.id != 'reconcile' }}
+    then:
+      - action: timer.start
+        target:
+          entity_id: !input manual_timer
+        data:
+          duration: '{{ (minutes_manual | int) * 60 }}'
+
+  # Evaluate humidity in the action sequence, not when a run is queued.
+  # Retain the previous demand in the deadband or when data is invalid.
+  - variables:
+      humidity_required: >-
+        {% set h = states(humidity_entity) | float(none) %}
+        {% if h is not none and 0 <= h <= 100 and h > on_threshold | float %}
+          {{ true }}
+        {% elif h is not none and 0 <= h <= 100 and h < off_threshold | float %}
+          {{ false }}
+        {% else %}
+          {{ is_state(latch, 'on') }}
+        {% endif %}
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ humidity_required and is_state(latch, 'off') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            continue_on_error: true
+            target:
+              entity_id: !input humidity_latch
+      - conditions:
+          - condition: template
+            value_template: "{{ not humidity_required and is_state(latch, 'on') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            continue_on_error: true
+            target:
+              entity_id: !input humidity_latch
+
+  # One controller owns the relay. Either demand is sufficient to run.
+  - variables:
+      fan_required: "{{ humidity_required or is_state(timer_entity, 'active') }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ fan_required and is_state(relay, 'off') }}"
+        sequence:
+          - action: homeassistant.turn_on
+            target:
+              entity_id: !input fan_entity
+      - conditions:
+          - condition: template
+            # Unknown helper state is not proof that demand has ended.
+            # A paused timer is intentionally not an active manual demand.
+            value_template: >-
+              {{ not fan_required and is_state(relay, 'on') and
+                 states(timer_entity) in ['idle', 'paused'] and
+                 is_state(latch, 'off') }}
+        sequence:
+          - action: homeassistant.turn_off
+            target:
+              entity_id: !input fan_entity

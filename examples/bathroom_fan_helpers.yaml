@@ -1,0 +1,15 @@
+# Merge these keys into configuration.yaml; do not duplicate existing sections.
+timer:
+  bathroom_fan_manual_timer:
+    name: Bathroom Fan Manual Timer
+    duration: "00:10:00"
+    restore: true
+
+input_boolean:
+  bathroom_fan_humidity_demand:
+    name: Bathroom Fan Humidity Demand
+    # Omit initial so Home Assistant restores the previous state.
+
+input_button:
+  bathroom_fan_manual_start:
+    name: Bathroom Fan Manual Start

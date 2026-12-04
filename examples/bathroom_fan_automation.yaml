@@ -1,0 +1,24 @@
+# Entry for automations.yaml. Entity IDs below are EXAMPLES, not verified IDs.
+- id: bathroom_fan_humidity_manual
+  alias: Bathroom fan - manual timer and humidity
+  use_blueprint:
+    path: custom/bathroom_fan_humidity_manual.yaml
+    input:
+      fan_entity: switch.bathroom_ventilator
+      humidity_sensor: sensor.bathroom_humidity
+      manual_timer: timer.bathroom_fan_manual_timer
+      humidity_latch: input_boolean.bathroom_fan_humidity_demand
+      manual_minutes: 10
+      humidity_on: 60
+      humidity_off: 58
+      manual_triggers:
+        # Working dashboard test path after creating the example helpers.
+        # Add the VERIFIED Shelly single-press device/event trigger in the UI.
+        - trigger: state
+          entity_id: input_button.bathroom_fan_manual_start
+          not_from:
+            - unknown
+            - unavailable
+          not_to:
+            - unknown
+            - unavailable
