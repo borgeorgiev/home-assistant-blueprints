@@ -68,21 +68,111 @@ class Controller:
                 if action == 'timer.start':
                     self.duration = self.render(step['data']['duration'], context)
                     self.states[entity] = 'active'
+                elif action == 'timer.cancel':
+                    self.states[entity] = 'idle'
                 else:
                     self.states[entity] = 'on' if action.endswith('turn_on') else 'off'
             else:
                 raise AssertionError(step)
 
-    def run(self, manual=False):
+    def run(self, manual=False, trigger=None):
         self.calls = []
         context = dict(states=lambda entity: self.states.get(entity, 'unknown'),
                        is_state=lambda entity, state: self.states.get(entity) == state)
         if manual:
             context['trigger'] = {'id': 'manual'}
+        elif trigger is not None:
+            context['trigger'] = trigger
         self.execute(BLUEPRINT['actions'], context)
+
+    def relay_change(self, new_state, user_id=None, parent_id=None,
+                     context_id='new-context', previous_context_id='old-context'):
+        old_state = self.states['switch.fan']
+        self.states['switch.fan'] = new_state
+        self.run(trigger=dict(
+            id='relay_state', platform='state',
+            from_state=dict(state=old_state, context=dict(id=previous_context_id)),
+            to_state=dict(state=new_state, context=dict(
+                user_id=user_id, parent_id=parent_id, id=context_id))))
 
 
 class BlueprintTests(unittest.TestCase):
+    def test_ui_on_starts_timer_and_ui_off_cancels(self):
+        c = Controller()
+        c.relay_change('on', user_id='user')
+        self.assertEqual(c.duration, 600)
+        self.assertEqual(c.states['timer.manual'], 'active')
+        self.assertEqual(c.states['switch.fan'], 'on')
+        self.assertEqual(c.calls, [('timer.start', 'timer.manual')])
+        c.relay_change('off', user_id='user')
+        self.assertEqual(c.states['timer.manual'], 'idle')
+        self.assertEqual(c.states['switch.fan'], 'off')
+        self.assertEqual(c.calls, [('timer.cancel', 'timer.manual')])
+
+    def test_ui_off_keeps_humidity_demand(self):
+        c = Controller('75', 'on', 'active', 'on')
+        c.relay_change('off', user_id='user')
+        self.assertEqual(c.states['timer.manual'], 'idle')
+        self.assertEqual(c.states['input_boolean.demand'], 'on')
+        self.assertEqual(c.states['switch.fan'], 'on')
+        self.assertNotIn(('timer.start', 'timer.manual'), c.calls)
+        # Controller's resulting ON feedback must not restart the timer.
+        c.relay_change('on', parent_id='controller')
+        self.assertEqual(c.states['timer.manual'], 'idle')
+
+    def test_ui_on_with_unknown_humidity_and_configured_duration(self):
+        c = Controller('unavailable')
+        c.inputs['manual_minutes'] = 7
+        c.relay_change('on', user_id='user')
+        self.assertEqual(c.duration, 420)
+        self.assertEqual(c.states['switch.fan'], 'on')
+
+    def test_automation_on_never_starts_manual_timer(self):
+        for user, parent in [(None, None), (None, 'automation'), ('user', 'automation')]:
+            c = Controller('75', 'on')
+            c.relay_change('on', user_id=user, parent_id=parent)
+            self.assertEqual(c.states['timer.manual'], 'idle')
+            self.assertNotIn(('timer.start', 'timer.manual'), c.calls)
+
+    def test_non_ui_off_does_not_cancel_manual_demand(self):
+        c = Controller(timer='active', relay='on')
+        c.relay_change('off', parent_id='automation')
+        self.assertEqual(c.states['timer.manual'], 'active')
+        self.assertEqual(c.states['switch.fan'], 'on')
+
+    def test_restore_and_reused_user_context_are_not_commands(self):
+        for old in ['unknown', 'unavailable']:
+            c = Controller(relay=old)
+            c.relay_change('on', user_id='user')
+            self.assertEqual(c.states['timer.manual'], 'idle')
+        c = Controller()
+        c.relay_change('on', user_id='user', context_id='same', previous_context_id='same')
+        self.assertEqual(c.states['timer.manual'], 'idle')
+
+    def test_ui_state_change_then_periodic_and_expiry_do_not_loop(self):
+        c = Controller()
+        c.relay_change('on', user_id='user')
+        c.run(trigger={'id': 'reconcile'})
+        self.assertEqual(c.calls, [])
+        c.states['timer.manual'] = 'idle'
+        c.run(trigger={'id': 'reconcile'})
+        self.assertEqual(c.states['switch.fan'], 'off')
+        c.run(trigger={'id': 'relay_state', 'from_state': dict(
+            state='on', context=dict(id='old')), 'to_state': dict(
+            state='off', context=dict(id='new', user_id=None, parent_id='controller'))})
+        self.assertEqual(c.calls, [])
+
+    def test_ui_off_cancels_paused_timer(self):
+        c = Controller('75', 'on', 'paused', 'on')
+        c.relay_change('off', user_id='user')
+        self.assertIn(('timer.cancel', 'timer.manual'), c.calls)
+
+    def test_relay_trigger_wiring(self):
+        relay_triggers = [t for t in BLUEPRINT['triggers']
+                          if t.get('entity_id') == ('input', 'fan_entity')]
+        self.assertEqual(len(relay_triggers), 1)
+        self.assertEqual(relay_triggers[0]['id'], 'relay_state')
+
     def test_humidity_timer_matrix(self):
         for humidity in ['50', '57.9', '58', '59', '60', '60.1', '75',
                          'unknown', 'unavailable', 'bad', '-1', '101', 'nan', 'inf']:

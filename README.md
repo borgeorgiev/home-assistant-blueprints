@@ -6,6 +6,8 @@
 
 See [installation, review findings, Shelly limitations and acceptance checks](docs/bathroom_fan.md), [helper configuration](examples/bathroom_fan_helpers.yaml), and [example automation](examples/bathroom_fan_automation.yaml). Exact entity IDs and Shelly model require verification before installation. No live configuration has been changed.
 
+Version 1.2 supports the standard Home Assistant relay control: a direct user ON starts the manual timer; OFF cancels it. Humidity ventilation stays active when needed. No extra dashboard buttons are required. The integration must retain the direct user context on relay state changes; see the [upgrade and verification instructions](docs/bathroom_fan.md#standard-home-assistant-control).
+
 ## SONOFF TRVZB external temperature sync for ZHA
 
 Use one automation per SONOFF TRVZB Gen 1 radiator valve. The blueprint copies a compatible Celsius room sensor, such as the SNZB-02D, into the valve's ZHA **External temperature sensor value** number. It sends an update on temperature changes, when the entities become ready, at Home Assistant startup if ready, and every 60 minutes by default even if the reading stays the same.

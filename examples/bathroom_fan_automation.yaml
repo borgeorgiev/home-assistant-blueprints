@@ -12,13 +12,15 @@
       humidity_on: 60
       humidity_off: 58
       manual_triggers:
-        # Working dashboard test path after creating the example helpers.
-        # Add the VERIFIED Shelly single-press device/event trigger in the UI.
+        # Example for a maintained Edge switch: BOTH position changes start/reset
+        # the timer. Verify this input ID and preserve the Shelly settings.
+        # The standard HA relay control is handled by v1.2 automatically;
+        # do not add switch.bathroom_ventilator to these manual triggers.
         - trigger: state
-          entity_id: input_button.bathroom_fan_manual_start
-          not_from:
-            - unknown
-            - unavailable
-          not_to:
-            - unknown
-            - unavailable
+          entity_id: binary_sensor.bathroom_ventilator_input_0
+          from: "off"
+          to: "on"
+        - trigger: state
+          entity_id: binary_sensor.bathroom_ventilator_input_0
+          from: "on"
+          to: "off"

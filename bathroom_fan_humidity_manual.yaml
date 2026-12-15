@@ -1,5 +1,5 @@
 blueprint:
-  name: Bathroom Fan - Manual Timer and Humidity (v1.1)
+  name: Bathroom Fan - Manual Timer and Humidity (v1.2)
   description: >-
     Runs an extractor fan while the manual timer is active OR humidity demand
     is latched. Above the ON threshold enables humidity demand; below the OFF
@@ -7,8 +7,11 @@ blueprint:
     fan is already running. Use a dedicated restored Timer helper and a
     dedicated Toggle helper. Preserve the existing Shelly input configuration
     and direct physical control. Replace the old Home Assistant timed shutdown.
+    Direct ON/OFF changes from the standard Home Assistant control start/cancel
+    the manual timer when the integration preserves the direct user context.
+    OFF cancels manual demand only; humidity demand can keep the fan running.
     Configure manual triggers for verified physical input events only; do not use
-    the fan relay state or the reserved trigger ID 'reconcile' as a manual
+    the fan relay state or reserved IDs 'reconcile' and 'relay_state' as a manual
     trigger. Physical events must also fire while the relay is ON. If the existing
     input toggles the relay OFF on a repeated press, this blueprint can restore
     ON but cannot prevent that physical interruption. If humidity becomes unavailable,
@@ -39,7 +42,7 @@ blueprint:
         additional triggers can be used, for example a dashboard input button.
         Verify that the input event fires even when the relay is already ON
         and is not emitted by automation-driven output changes.
-        Do not select the fan relay state or use the ID 'reconcile'.
+        Do not select the fan relay state or use IDs 'reconcile' or 'relay_state'.
       selector:
         trigger:
     manual_timer:
@@ -109,7 +112,7 @@ triggers:
   - trigger: state
     entity_id: !input fan_entity
     to: null
-    id: reconcile
+    id: relay_state
   - trigger: homeassistant
     event: start
     id: reconcile
@@ -139,13 +142,51 @@ actions:
       - condition: template
         value_template: >-
           {{ trigger is defined and trigger is not none and
-             trigger.id is defined and trigger.id != 'reconcile' }}
+             trigger.id is defined and
+             trigger.id not in ['reconcile', 'relay_state'] }}
     then:
       - action: timer.start
         target:
           entity_id: !input manual_timer
         data:
           duration: '{{ (minutes_manual | int) * 60 }}'
+
+  # A direct user toggle in HA carries a fresh user context without a parent.
+  # Controller/other automation output changes must NEVER create manual demand.
+  # Reject restore/recovery transitions and reused integration contexts, too.
+  - if:
+      - condition: template
+        value_template: >-
+          {{ trigger is defined and trigger is not none and
+             trigger.id is defined and trigger.id == 'relay_state' and
+             trigger.from_state is defined and trigger.from_state is not none and
+             trigger.to_state is defined and trigger.to_state is not none and
+             trigger.from_state.state in ['on', 'off'] and
+             trigger.to_state.state in ['on', 'off'] and
+             trigger.from_state.state != trigger.to_state.state and
+             trigger.to_state.context.user_id is not none and
+             trigger.to_state.context.parent_id is none and
+             trigger.to_state.context.id != trigger.from_state.context.id }}
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'on' }}"
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: !input manual_timer
+                data:
+                  duration: '{{ (minutes_manual | int) * 60 }}'
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ trigger.to_state.state == 'off' and
+                     states(timer_entity) in ['active', 'paused'] }}
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: !input manual_timer
 
   # Evaluate humidity in the action sequence, not when a run is queued.
   # Retain the previous demand in the deadband or when data is invalid.
